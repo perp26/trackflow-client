@@ -1,0 +1,626 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Śledź przesyłkę — TrackFlow</title>
+
+<!-- Leaflet CSS -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<!-- Supabase JS -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<!-- Leaflet JS -->
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  :root {
+    --bg: #0a0a0f;
+    --surface: #12121a;
+    --border: #2a2a3a;
+    --accent: #00ff88;
+    --accent2: #ff6b35;
+    --text: #e8e8f0;
+    --muted: #6b6b80;
+    --danger: #ff3b5c;
+  }
+
+  body {
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ─── TOP BAR ─── */
+  .topbar {
+    background: rgba(10,10,15,0.97);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 20px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    position: sticky;
+    top: 0;
+    z-index: 1000;
+    backdrop-filter: blur(10px);
+  }
+
+  .logo-dot {
+    width: 10px; height: 10px;
+    background: var(--accent);
+    border-radius: 50%;
+    animation: pulse 2s infinite;
+  }
+
+  @keyframes pulse {
+    0%,100% { box-shadow: 0 0 0 0 rgba(0,255,136,0.4); }
+    50% { box-shadow: 0 0 0 8px rgba(0,255,136,0); }
+  }
+
+  .logo-text { font-weight: 800; font-size: 1.1rem; flex: 1; }
+
+  .live-badge {
+    display: flex; align-items: center; gap: 5px;
+    background: rgba(0,255,136,0.12);
+    border: 1px solid rgba(0,255,136,0.3);
+    border-radius: 20px;
+    padding: 4px 10px;
+    font-size: 0.7rem;
+    font-family: monospace;
+    font-weight: 700;
+    color: var(--accent);
+  }
+
+  .live-badge-dot {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    animation: pulse 1.5s infinite;
+  }
+
+  /* ─── MAP ─── */
+  #map {
+    flex: 1;
+    min-height: 50vh;
+    max-height: 65vh;
+    z-index: 1;
+  }
+
+  /* Leaflet dark override */
+  .leaflet-tile { filter: brightness(0.85) saturate(0.8) hue-rotate(180deg) invert(1); }
+  .leaflet-container { background: #1a1a2e; }
+
+  /* ─── INFO PANEL ─── */
+  .info-panel {
+    background: var(--bg);
+    padding: 16px 20px;
+    overflow-y: auto;
+  }
+
+  .shipment-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+  }
+
+  .shipment-id {
+    font-family: monospace;
+    font-size: 1.2rem;
+    font-weight: 700;
+    color: var(--accent);
+  }
+
+  .shipment-dest {
+    font-size: 0.85rem;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+
+  /* ─── STATS ─── */
+  .stats-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+
+  .stat {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+    text-align: center;
+  }
+
+  .stat-value {
+    font-family: monospace;
+    font-size: 1.4rem;
+    font-weight: 800;
+    color: var(--accent);
+    line-height: 1;
+  }
+
+  .stat-label {
+    font-size: 0.6rem;
+    font-family: monospace;
+    color: var(--muted);
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    margin-top: 4px;
+  }
+
+  /* ─── TIMELINE ─── */
+  .section-title {
+    font-size: 0.65rem;
+    font-family: monospace;
+    letter-spacing: 2px;
+    color: var(--muted);
+    text-transform: uppercase;
+    margin-bottom: 12px;
+  }
+
+  .timeline { padding: 0; list-style: none; }
+
+  .tl-item {
+    display: flex;
+    gap: 12px;
+    padding-bottom: 14px;
+    position: relative;
+  }
+
+  .tl-item::before {
+    content: '';
+    position: absolute;
+    left: 6px;
+    top: 14px;
+    bottom: 0;
+    width: 2px;
+    background: var(--border);
+  }
+
+  .tl-item:last-child::before { display: none; }
+
+  .tl-dot {
+    width: 14px; height: 14px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    margin-top: 2px;
+    position: relative;
+    z-index: 1;
+  }
+
+  .tl-dot.done { background: var(--accent); }
+  .tl-dot.active { background: var(--accent); box-shadow: 0 0 0 4px rgba(0,255,136,0.2); animation: pulse 1.5s infinite; }
+  .tl-dot.pending { background: var(--border); border: 2px solid var(--muted); }
+
+  .tl-text { font-size: 0.85rem; line-height: 1.4; }
+  .tl-meta { font-family: monospace; font-size: 0.65rem; color: var(--muted); margin-top: 2px; }
+
+  /* ─── COORDS BAR ─── */
+  .coords-bar {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin-bottom: 14px;
+    font-family: monospace;
+    font-size: 0.75rem;
+    color: var(--accent);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  /* ─── LOADING / ERROR ─── */
+  .screen-center {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    flex: 1;
+    gap: 16px;
+    padding: 40px;
+    text-align: center;
+  }
+
+  .spinner {
+    width: 40px; height: 40px;
+    border: 3px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .error-icon { font-size: 3rem; }
+  .error-msg { color: var(--muted); font-size: 0.9rem; line-height: 1.6; }
+
+  /* ─── PULSE UPDATE ─── */
+  @keyframes flash {
+    0%,100% { opacity: 1; }
+    50% { opacity: 0.4; }
+  }
+  .flash { animation: flash 0.4s ease; }
+
+  /* ─── RESPONSIVE ─── */
+  @media (min-width: 768px) {
+    body { flex-direction: column; }
+    #map { max-height: 60vh; }
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="logo-dot"></div>
+  <span class="logo-text">TrackFlow</span>
+  <div class="live-badge" id="live-badge" style="display:none">
+    <div class="live-badge-dot"></div>
+    LIVE
+  </div>
+</div>
+
+<!-- LOADING -->
+<div id="screen-loading" class="screen-center">
+  <div class="spinner"></div>
+  <div>Ładowanie danych przesyłki...</div>
+</div>
+
+<!-- ERROR -->
+<div id="screen-error" class="screen-center" style="display:none">
+  <div class="error-icon">📦</div>
+  <div class="shipment-id" id="error-id"></div>
+  <div class="error-msg" id="error-msg"></div>
+</div>
+
+<!-- MAIN -->
+<div id="screen-main" style="display:none; flex:1; flex-direction:column; display:none;">
+
+  <div id="map"></div>
+
+  <div class="info-panel">
+
+    <div class="shipment-header">
+      <div>
+        <div class="shipment-id" id="info-id">—</div>
+        <div class="shipment-dest" id="info-dest">—</div>
+      </div>
+      <div id="status-badge"></div>
+    </div>
+
+    <!-- COORDS -->
+    <div class="coords-bar">
+      <span id="coords-text">Oczekiwanie na GPS...</span>
+      <span id="speed-text" style="color:var(--text)">— km/h</span>
+    </div>
+
+    <!-- STATS -->
+    <div class="stats-grid">
+      <div class="stat">
+        <div class="stat-value" id="stat-speed">—</div>
+        <div class="stat-label">km/h</div>
+      </div>
+      <div class="stat">
+        <div class="stat-value" id="stat-points">0</div>
+        <div class="stat-label">Pings</div>
+      </div>
+      <div class="stat">
+        <div class="stat-value" id="stat-dist">—</div>
+        <div class="stat-label">km trasy</div>
+      </div>
+    </div>
+
+    <!-- TIMELINE -->
+    <div class="section-title">Historia</div>
+    <ul class="timeline" id="timeline">
+      <li class="tl-item">
+        <div class="tl-dot done"></div>
+        <div>
+          <div class="tl-text">Przesyłka przyjęta przez kierowcę</div>
+          <div class="tl-meta" id="tl-start-time">—</div>
+        </div>
+      </li>
+      <li class="tl-item">
+        <div class="tl-dot active"></div>
+        <div>
+          <div class="tl-text"><strong>W drodze do odbiorcy</strong></div>
+          <div class="tl-meta" id="tl-live-update">Oczekiwanie na aktualizację GPS...</div>
+        </div>
+      </li>
+      <li class="tl-item">
+        <div class="tl-dot pending"></div>
+        <div>
+          <div class="tl-text" style="color:var(--muted)">Dostarczone</div>
+          <div class="tl-meta" id="tl-eta">Oczekiwanie...</div>
+        </div>
+      </li>
+    </ul>
+
+  </div>
+</div>
+
+<script>
+// ════════════════════════════════════════════
+// KONFIGURACJA — zmień na swoje wartości
+// ════════════════════════════════════════════
+const SUPABASE_URL = 'https://lkliqhbichqwkzdrrqfl.supabase.com';  // ← ZMIEŃ
+const SUPABASE_KEY = 'sb_publishable_JDjUFmnwKRPVQAAC62Ep6w_60wNFlUo';                      // ← ZMIEŃ
+
+// ════════════════════════════════════════════
+// INIT
+// ════════════════════════════════════════════
+const { createClient } = supabase;
+const db = createClient(SUPABASE_URL, SUPABASE_KEY);
+
+let map = null;
+let driverMarker = null;
+let routePolyline = null;
+let routeCoords = [];
+let pingCount = 0;
+let totalDistKm = 0;
+let realtimeChannel = null;
+
+// Pobierz token z URL: /track/TOKEN lub ?token=TOKEN
+function getToken() {
+  const path = window.location.pathname;
+  const pathMatch = path.match(/\/track\/([A-Z0-9]+)/i);
+  if (pathMatch) return pathMatch[1];
+  const params = new URLSearchParams(window.location.search);
+  return params.get('token') || params.get('id') || null;
+}
+
+// ════════════════════════════════════════════
+// MAIN
+// ════════════════════════════════════════════
+async function init() {
+  const token = getToken();
+
+  if (!token) {
+    showError('Brak numeru przesyłki', 'Sprawdź link który otrzymałeś od nadawcy.');
+    return;
+  }
+
+  // Pobierz dane przesyłki
+  let shipment = null;
+  try {
+    const { data, error } = await db
+      .from('shipments')
+      .select('*')
+      .eq('tracking_token', token)
+      .single();
+
+    if (error || !data) {
+      // Spróbuj po id
+      const { data: d2 } = await db
+        .from('shipments')
+        .select('*')
+        .eq('id', token)
+        .single();
+      shipment = d2;
+    } else {
+      shipment = data;
+    }
+  } catch(e) {}
+
+  if (!shipment) {
+    showError(token, 'Nie znaleziono przesyłki. Sprawdź numer i spróbuj ponownie.');
+    return;
+  }
+
+  // Wypełnij UI
+  document.getElementById('info-id').textContent = shipment.id;
+  document.getElementById('info-dest').textContent = '→ ' + shipment.destination;
+  document.getElementById('tl-start-time').textContent =
+    new Date(shipment.started_at).toLocaleString('pl-PL');
+
+  const isDelivered = shipment.status === 'delivered';
+
+  document.getElementById('status-badge').innerHTML = isDelivered
+    ? `<span style="background:rgba(0,255,136,0.1);border:1px solid rgba(0,255,136,0.3);color:#00ff88;padding:4px 10px;border-radius:20px;font-family:monospace;font-size:0.65rem;font-weight:700;">✓ DOSTARCZONE</span>`
+    : `<span style="background:rgba(0,255,136,0.1);border:1px solid rgba(0,255,136,0.3);color:#00ff88;padding:4px 10px;border-radius:20px;font-family:monospace;font-size:0.65rem;font-weight:700;display:flex;align-items:center;gap:5px;"><span style="width:6px;height:6px;background:#00ff88;border-radius:50%;display:inline-block;"></span>LIVE</span>`;
+
+  if (!isDelivered) {
+    document.getElementById('live-badge').style.display = 'flex';
+  }
+
+  // Inicjalizuj mapę
+  showMain();
+  initMap();
+
+  // Pobierz historię lokalizacji
+  await loadHistory(shipment.id);
+
+  // Subskrybuj realtime (tylko jeśli aktywna)
+  if (!isDelivered) {
+    subscribeRealtime(shipment.id);
+  }
+}
+
+// ════════════════════════════════════════════
+// MAPA (Leaflet + OpenStreetMap)
+// ════════════════════════════════════════════
+function initMap() {
+  map = L.map('map', { zoomControl: true, attributionControl: true });
+
+  // OpenStreetMap tiles — ciemny styl
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '© OpenStreetMap',
+    maxZoom: 19,
+  }).addTo(map);
+
+  // Domyślny widok — Polska
+  map.setView([52.0, 19.0], 6);
+}
+
+// Ikona kierowcy
+function createDriverIcon() {
+  return L.divIcon({
+    html: `
+      <div style="
+        width:36px;height:36px;
+        background:#00ff88;
+        border-radius:50% 50% 50% 0;
+        transform:rotate(-45deg);
+        border:3px solid #fff;
+        box-shadow:0 0 0 4px rgba(0,255,136,0.3), 0 4px 12px rgba(0,0,0,0.4);
+      "></div>
+    `,
+    iconSize: [36, 36],
+    iconAnchor: [18, 36],
+    className: '',
+  });
+}
+
+// ════════════════════════════════════════════
+// HISTORIA TRASY
+// ════════════════════════════════════════════
+async function loadHistory(shipmentId) {
+  const { data, error } = await db
+    .from('locations')
+    .select('lat,lng,speed,timestamp')
+    .eq('shipment_id', shipmentId)
+    .order('timestamp', { ascending: true });
+
+  if (error || !data || data.length === 0) return;
+
+  // Rysuj trasę
+  routeCoords = data.map(p => [p.lat, p.lng]);
+  pingCount = data.length;
+
+  drawRoute();
+  updateStats(data[data.length - 1]);
+
+  // Przesuń mapę na ostatnią pozycję
+  const last = data[data.length - 1];
+  placeDriverMarker(last.lat, last.lng);
+  map.setView([last.lat, last.lng], 14);
+}
+
+// ════════════════════════════════════════════
+// RYSUJ TRASĘ
+// ════════════════════════════════════════════
+function drawRoute() {
+  if (routePolyline) map.removeLayer(routePolyline);
+  if (routeCoords.length < 2) return;
+
+  routePolyline = L.polyline(routeCoords, {
+    color: '#00ff88',
+    weight: 4,
+    opacity: 0.8,
+    lineJoin: 'round',
+    lineCap: 'round',
+  }).addTo(map);
+
+  // Oblicz dystans
+  totalDistKm = 0;
+  for (let i = 1; i < routeCoords.length; i++) {
+    totalDistKm += haversine(routeCoords[i-1], routeCoords[i]);
+  }
+  document.getElementById('stat-dist').textContent = totalDistKm.toFixed(1);
+}
+
+// ════════════════════════════════════════════
+// REALTIME SUPABASE
+// ════════════════════════════════════════════
+function subscribeRealtime(shipmentId) {
+  realtimeChannel = db
+    .channel(`track-${shipmentId}`)
+    .on('postgres_changes', {
+      event: 'INSERT',
+      schema: 'public',
+      table: 'locations',
+      filter: `shipment_id=eq.${shipmentId}`,
+    }, (payload) => {
+      onNewPoint(payload.new);
+    })
+    .subscribe((status) => {
+      console.log('[Realtime]', status);
+    });
+}
+
+function onNewPoint(point) {
+  pingCount++;
+  routeCoords.push([point.lat, point.lng]);
+
+  // Aktualizuj marker
+  placeDriverMarker(point.lat, point.lng);
+
+  // Aktualizuj trasę
+  drawRoute();
+
+  // Centruj mapę (delikatnie)
+  map.panTo([point.lat, point.lng], { animate: true, duration: 1 });
+
+  // Aktualizuj stats
+  updateStats(point);
+
+  // Flash efekt
+  document.getElementById('coords-text').classList.remove('flash');
+  void document.getElementById('coords-text').offsetWidth;
+  document.getElementById('coords-text').classList.add('flash');
+}
+
+function placeDriverMarker(lat, lng) {
+  if (driverMarker) {
+    driverMarker.setLatLng([lat, lng]);
+  } else {
+    driverMarker = L.marker([lat, lng], { icon: createDriverIcon(), zIndexOffset: 1000 }).addTo(map);
+  }
+}
+
+// ════════════════════════════════════════════
+// STATS UPDATE
+// ════════════════════════════════════════════
+function updateStats(point) {
+  const spd = point.speed ?? 0;
+  document.getElementById('stat-speed').textContent = spd;
+  document.getElementById('stat-points').textContent = pingCount;
+  document.getElementById('coords-text').textContent =
+    `${Number(point.lat).toFixed(5)}° N,  ${Number(point.lng).toFixed(5)}° E`;
+  document.getElementById('speed-text').textContent = `${spd} km/h`;
+
+  const timeStr = new Date(point.timestamp).toLocaleTimeString('pl-PL');
+  document.getElementById('tl-live-update').textContent =
+    `Ostatnia aktualizacja GPS: ${timeStr}`;
+}
+
+// ════════════════════════════════════════════
+// HELPERS
+// ════════════════════════════════════════════
+function haversine([lat1, lon1], [lat2, lon2]) {
+  const R = 6371;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a = Math.sin(dLat/2)**2 +
+            Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+            Math.sin(dLon/2)**2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+}
+
+function showMain() {
+  document.getElementById('screen-loading').style.display = 'none';
+  document.getElementById('screen-error').style.display = 'none';
+  const main = document.getElementById('screen-main');
+  main.style.display = 'flex';
+  main.style.flexDirection = 'column';
+  main.style.flex = '1';
+}
+
+function showError(id, msg) {
+  document.getElementById('screen-loading').style.display = 'none';
+  document.getElementById('screen-error').style.display = 'flex';
+  document.getElementById('error-id').textContent = id;
+  document.getElementById('error-msg').textContent = msg;
+}
+
+// START
+init();
+</script>
+</body>
+</html>
